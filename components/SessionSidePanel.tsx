@@ -10,6 +10,7 @@ import {
   Check,
   FileIcon,
 } from "lucide-react";
+import { isNativeMobileBridge, saveBlobInNativeApp } from "@/lib/native-bridge";
 
 export interface ChatItem {
   id: string;
@@ -226,6 +227,12 @@ export function SessionSidePanel({
                   <a
                     href={f.url}
                     download={f.name}
+                    onClick={(e) => {
+                      if (isNativeMobileBridge() && f.url) {
+                        e.preventDefault();
+                        saveBlobInNativeApp(f.url, f.name);
+                      }
+                    }}
                     className="rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 p-2 transition shrink-0"
                     title="Download file"
                   >

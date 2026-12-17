@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - "mobile-android/**"
+      - "mobile-ios/**"
       - "desktop/**"
       - ".github/workflows/build-apps.yml"
 
@@ -69,8 +70,26 @@ jobs:
           name: AnyCraft-Mac-DMG
           path: desktop/AnyCraft-Mac.dmg
 
+  ios-ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen & Build Unsigned IPA (iOS 12+)
+        working-directory: mobile-ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -project AnyCraft.xcodeproj -scheme AnyCraft -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/AnyCraft.app Payload/
+          zip -qr AnyCraft-iOS.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnyCraft-iOS-IPA
+          path: mobile-ios/AnyCraft-iOS.ipa
+
   publish-release:
-    needs: [android-apk, windows-exe, mac-dmg]
+    needs: [android-apk, windows-exe, mac-dmg, ios-ipa]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

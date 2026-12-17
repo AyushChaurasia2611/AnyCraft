@@ -3,12 +3,33 @@ declare global {
     AnyCraftNative?: {
       startScreenShare: () => void;
       stopScreenShare: () => void;
+      saveBase64File?: (fileName: string, base64Data: string) => void;
       isNativeAndroid?: boolean;
     };
     __anycraftNativeFrame?: (base64Jpeg: string, w: number, h: number) => void;
     __anycraftNativeStarted?: () => void;
     __anycraftNativeError?: (msg: string) => void;
   }
+}
+
+export async function saveBlobInNativeApp(
+  blobUrl: string,
+  fileName: string
+): Promise<boolean> {
+  const saver = window.AnyCraftNative?.saveBase64File;
+  if (!saver) return false;
+  const resp = await fetch(blobUrl);
+  const blob = await resp.blob();
+  const reader = new FileReader();
+  return new Promise((resolve) => {
+    reader.onloadend = () => {
+      const res = String(reader.result || "");
+      const b64 = res.split(",")[1] || "";
+      saver(fileName, b64);
+      resolve(true);
+    };
+    reader.readAsDataURL(blob);
+  });
 }
 
 export function isNativeMobileBridge(): boolean {

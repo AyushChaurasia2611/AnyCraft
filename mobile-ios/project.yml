@@ -1,0 +1,21 @@
+name: AnyCraft
+options:
+  bundleIdPrefix: com.anycraft
+  deploymentTarget:
+    iOS: "12.0"
+targets:
+  AnyCraft:
+    type: application
+    platform: iOS
+    deploymentTarget: "12.0"
+    sources:
+      - path: AnyCraft
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.anycraft.ios
+        INFOPLIST_FILE: AnyCraft/Info.plist
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""

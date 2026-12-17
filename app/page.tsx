@@ -1255,8 +1255,9 @@ export default function HomePage() {
               Download AnyCraft Apps (PC & Mobile)
             </h3>
             <p className="text-xs text-zinc-400 mt-1">
-              Install the Android APK for full phone screen sharing, or the Desktop
-              app for 1-click Windows & Mac sessions.
+              Install Android APK for phone screen sharing, Desktop EXE/DMG for
+              Windows &amp; Mac, or iOS IPA (install via Sideloadly/AltStore, or use
+              Safari Share → Add to Home Screen).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1266,6 +1267,13 @@ export default function HomePage() {
             >
               <Smartphone className="h-4 w-4" />
               Android (.apk)
+            </a>
+            <a
+              href="https://github.com/AyushChaurasia2611/AnyCraft/releases/latest/download/AnyCraft-iOS.ipa"
+              className="inline-flex items-center gap-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3.5 py-2.5 text-xs font-semibold text-white transition"
+            >
+              <Tablet className="h-4 w-4 text-sky-400" />
+              iPhone / iPad (.ipa)
             </a>
             <a
               href="https://github.com/AyushChaurasia2611/AnyCraft/releases/latest/download/AnyCraft-Windows.exe"
