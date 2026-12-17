@@ -11,12 +11,14 @@ export interface PeerInfo {
   lastConnectedAt?: number;
 }
 
+export type SessionMode = "remote" | "videocall" | "voicecall";
+
 export interface IncomingRequest {
   fromDeskId: string;
   fromAlias: string;
   fromDeviceType: DeviceType;
   passcodeProvided?: boolean;
-  mode?: "remote" | "videocall";
+  mode?: SessionMode;
 }
 
 export type SignalingMessage =
@@ -41,14 +43,14 @@ export type SignalingMessage =
       fromAlias: string;
       fromDeviceType: DeviceType;
       passcode?: string;
-      mode?: "remote" | "videocall";
+      mode?: SessionMode;
     }
   | {
       type: "incoming-request";
       fromDeskId: string;
       fromAlias: string;
       fromDeviceType: DeviceType;
-      mode?: "remote" | "videocall";
+      mode?: SessionMode;
     }
   | {
       type: "connect-accept";
@@ -57,7 +59,7 @@ export type SignalingMessage =
       fromAlias: string;
       fromDeviceType: DeviceType;
       autoAccepted?: boolean;
-      mode?: "remote" | "videocall";
+      mode?: SessionMode;
     }
   | {
       type: "connect-reject";

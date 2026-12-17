@@ -17,6 +17,9 @@ import {
   SwitchCamera,
   Mic,
   MicOff,
+  Phone,
+  Volume2,
+  Lock,
 } from "lucide-react";
 import type {
   ContentMode,
@@ -32,6 +35,7 @@ interface RemoteViewerProps {
   remoteStream: MediaStream | null;
   localStream?: MediaStream | null;
   isVideoCall?: boolean;
+  isVoiceCall?: boolean;
   mirrorSelf?: boolean;
   isSharingLocal: boolean;
   canScreenShare?: boolean;
@@ -57,6 +61,7 @@ export function RemoteViewer({
   remoteStream,
   localStream = null,
   isVideoCall = false,
+  isVoiceCall = false,
   mirrorSelf = false,
   isSharingLocal,
   canScreenShare = true,
@@ -86,6 +91,7 @@ export function RemoteViewer({
   const [showQualityMenu, setShowQualityMenu] = useState(false);
   const [cursorNorm, setCursorNorm] = useState({ x: 0.5, y: 0.5 });
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [audioBlocked, setAudioBlocked] = useState(false);
 
   useEffect(() => {
     setElapsedSec(0);
@@ -117,7 +123,12 @@ export function RemoteViewer({
     if ("playoutDelayHint" in vid) {
       (vid as HTMLVideoElement & { playoutDelayHint: number }).playoutDelayHint = 0;
     }
-    vid.play().catch(() => {});
+    vid.play().catch(() => {
+      // iPad / iOS Safari blocks unmuted autoplay; start muted and show Tap for Audio
+      vid.muted = true;
+      setAudioBlocked(true);
+      vid.play().catch(() => {});
+    });
   }, [remoteStream]);
 
   useEffect(() => {
@@ -329,6 +340,13 @@ export function RemoteViewer({
             <span className="ml-2 font-mono text-emerald-400 text-[11px]">
               {formatDuration(elapsedSec)}
             </span>
+            <span
+              className="hidden sm:inline-flex items-center gap-1 ml-2 rounded-full bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 text-[10px] text-emerald-400"
+              title="End-to-End Encrypted via WebRTC DTLS-SRTP"
+            >
+              <Lock className="h-2.5 w-2.5" />
+              E2EE
+            </span>
           </div>
           {isSharingLocal && (
             <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-red-500/15 border border-red-500/30 px-2 py-0.5 text-[11px] font-medium text-red-400">
@@ -384,9 +402,9 @@ export function RemoteViewer({
             </>
           )}
 
-          {(isSharingLocal || isVideoCall) && (
+          {(isSharingLocal || isVideoCall || isVoiceCall) && (
             <>
-              {onFlipCamera && (
+              {onFlipCamera && !isVoiceCall && (
                 <button
                   onClick={onFlipCamera}
                   className="inline-flex items-center gap-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1.5 text-zinc-200 transition cursor-pointer"
@@ -561,7 +579,28 @@ export function RemoteViewer({
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
       >
-        {remoteStream ? (
+        {isVoiceCall ? (
+          <div className="flex flex-col items-center justify-center gap-4 p-6 text-center">
+            <div className="flex h-24 w-24 items-center justify-center rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 shadow-lg">
+              <Phone className="h-10 w-10" />
+            </div>
+            <div>
+              <p className="text-xl font-semibold text-white">{remoteAlias}</p>
+              <p className="font-mono text-xs text-zinc-400 mt-1">
+                {formatDeskId(remoteDeskId)} · {formatDuration(elapsedSec)}
+              </p>
+              <p className="text-xs text-emerald-400 mt-2">
+                Encrypted HD Voice Call Active
+              </p>
+            </div>
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              className="sr-only"
+            />
+          </div>
+        ) : remoteStream ? (
           <video
             ref={videoRef}
             autoPlay
@@ -574,6 +613,23 @@ export function RemoteViewer({
             <div className="h-8 w-8 rounded-full border-2 border-red-500 border-t-transparent animate-spin" />
             <p className="text-sm">Establishing ultra-low-latency P2P stream…</p>
           </div>
+        )}
+
+        {/* iPad / iOS Safari Audio Unlock Pill */}
+        {audioBlocked && (
+          <button
+            onClick={() => {
+              if (videoRef.current) {
+                videoRef.current.muted = false;
+                videoRef.current.play().catch(() => {});
+              }
+              setAudioBlocked(false);
+            }}
+            className="absolute top-4 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-2 rounded-full bg-red-600 hover:bg-red-500 px-4 py-2 text-xs font-semibold text-white shadow-xl cursor-pointer"
+          >
+            <Volume2 className="h-4 w-4" />
+            Tap to Enable Audio
+          </button>
         )}
 
         {/* 2-Way Video Call Self-View Picture-in-Picture */}

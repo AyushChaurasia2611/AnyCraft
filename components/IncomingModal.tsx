@@ -1,6 +1,6 @@
 "use client";
 
-import { Monitor, Smartphone, Tablet, ShieldCheck, X, Video, MonitorUp } from "lucide-react";
+import { Monitor, Smartphone, Tablet, ShieldCheck, X, Video, MonitorUp, Phone } from "lucide-react";
 import type { IncomingRequest } from "@/lib/types";
 import { formatDeskId } from "@/lib/identity";
 
@@ -39,6 +39,8 @@ export function IncomingModal({
                 <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
                 {request.mode === "videocall"
                   ? "Incoming Video Call"
+                  : request.mode === "voicecall"
+                  ? "Incoming Voice Call"
                   : "Incoming Connection"}
               </span>
               <h3 className="text-lg font-semibold text-zinc-100 mt-0.5">
@@ -74,6 +76,14 @@ export function IncomingModal({
               <Video className="h-4 w-4" />
               Answer Video Call
             </button>
+          ) : request.mode === "voicecall" ? (
+            <button
+              onClick={() => onAccept("camera")}
+              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-3 text-sm font-semibold text-white transition cursor-pointer"
+            >
+              <Phone className="h-4 w-4" />
+              Answer Voice Call
+            </button>
           ) : (
             <>
               {canScreenShare && (
@@ -102,11 +112,15 @@ export function IncomingModal({
             onClick={onReject}
             className="inline-flex items-center justify-center rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 px-4 py-3 text-sm font-semibold text-red-400 transition cursor-pointer"
           >
-            {request.mode === "videocall" ? "Decline" : "Dismiss"}
+            {request.mode === "videocall" || request.mode === "voicecall"
+              ? "Decline"
+              : "Dismiss"}
           </button>
         </div>
 
-        {request.mode !== "videocall" && !canScreenShare && (
+        {request.mode !== "videocall" &&
+          request.mode !== "voicecall" &&
+          !canScreenShare && (
           <p className="mt-3 text-[11px] text-zinc-500 text-center">
             This mobile browser does not expose screen capture (e.g. iOS Safari
             blocks web screen sharing). Use Android Chrome on HTTPS for mobile

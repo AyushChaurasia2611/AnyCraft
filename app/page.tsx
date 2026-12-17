@@ -18,6 +18,7 @@ import {
   Lock,
   Download,
   Video,
+  Phone,
 } from "lucide-react";
 import {
   formatDeskId,
@@ -28,6 +29,7 @@ import {
   saveRecentPeer,
   generatePasscode,
   supportsScreenShare,
+  hashPasscode,
 } from "@/lib/identity";
 import {
   captureNativeAndroidScreen,
@@ -43,6 +45,7 @@ import type {
   PeerInfo,
   QualityPreset,
   ReliableEvent,
+  SessionMode,
   SignalingMessage,
   TelemetryStats,
 } from "@/lib/types";
@@ -89,6 +92,7 @@ export default function HomePage() {
     alias: string;
     isHost: boolean;
     isVideoCall?: boolean;
+    isVoiceCall?: boolean;
   } | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [localPreviewStream, setLocalPreviewStream] =
@@ -209,13 +213,15 @@ export default function HomePage() {
     });
 
     sig.connect();
-    sig.send({
-      type: "register",
-      deskId: id.deskId,
-      alias: id.alias,
-      deviceType: id.deviceType,
-      passcode: id.passcode,
-      unattended: id.unattended,
+    hashPasscode(id.passcode).then((hashed) => {
+      sig.send({
+        type: "register",
+        deskId: id.deskId,
+        alias: id.alias,
+        deviceType: id.deviceType,
+        passcode: hashed,
+        unattended: id.unattended,
+      });
     });
 
     return () => {
@@ -228,13 +234,15 @@ export default function HomePage() {
   // Re-register whenever alias/passcode/unattended changes
   useEffect(() => {
     if (!deskId || deskId === "000000000") return;
-    signalingRef.current?.send({
-      type: "register",
-      deskId,
-      alias,
-      deviceType,
-      passcode,
-      unattended,
+    hashPasscode(passcode).then((hashed) => {
+      signalingRef.current?.send({
+        type: "register",
+        deskId,
+        alias,
+        deviceType,
+        passcode: hashed,
+        unattended,
+      });
     });
   }, [deskId, alias, deviceType, passcode, unattended]);
 
@@ -412,8 +420,13 @@ export default function HomePage() {
         case "connect-accept": {
           // Viewer side: peer accepted! Start WebRTC offer
           const isVC = msg.mode === "videocall";
+          const isVoice = msg.mode === "voicecall";
           setConnectingState(
-            isVC ? "Starting 2-way video call…" : "Establishing P2P tunnel…"
+            isVC
+              ? "Starting 2-way video call…"
+              : isVoice
+              ? "Starting HD voice call…"
+              : "Establishing P2P tunnel…"
           );
           const updated = saveRecentPeer({
             deskId: msg.fromDeskId,
@@ -424,18 +437,24 @@ export default function HomePage() {
 
           const peer = createPeer(msg.fromDeskId, msg.fromAlias, true);
 
-          if (isVC) {
+          if (isVC || isVoice) {
             try {
-              setCameraFacing("user");
-              const camStream = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: "user", frameRate: { ideal: 30 } },
+              if (isVC) setCameraFacing("user");
+              const mediaStream = await navigator.mediaDevices.getUserMedia({
+                video: isVC
+                  ? { facingMode: "user", frameRate: { ideal: 30 } }
+                  : false,
                 audio: true,
               });
-              localStreamRef.current = camStream;
-              setLocalPreviewStream(camStream);
-              peer.attachLocalStream(camStream, "balanced", "motion");
+              localStreamRef.current = mediaStream;
+              if (isVC) setLocalPreviewStream(mediaStream);
+              peer.attachLocalStream(mediaStream, "balanced", "motion");
             } catch {
-              setErrorBanner("Camera/Mic permission needed for Video Call.");
+              setErrorBanner(
+                isVoice
+                  ? "Microphone permission needed for Voice Call."
+                  : "Camera/Mic permission needed for Video Call."
+              );
             }
           }
 
@@ -444,6 +463,7 @@ export default function HomePage() {
             alias: msg.fromAlias,
             isHost: false,
             isVideoCall: isVC,
+            isVoiceCall: isVoice,
           });
 
           const offer = await peer.createOffer();
@@ -503,10 +523,10 @@ export default function HomePage() {
   }, [activePeer]);
 
   // Connect to remote Desk ID
-  const handleConnect = (
+  const handleConnect = async (
     e?: React.FormEvent,
     overrideId?: string,
-    mode: "remote" | "videocall" = "remote"
+    mode: SessionMode = "remote"
   ) => {
     e?.preventDefault();
     setErrorBanner(null);
@@ -518,15 +538,20 @@ export default function HomePage() {
     setConnectingState(
       mode === "videocall"
         ? `Video calling ${formatDeskId(cleanId)}…`
+        : mode === "voicecall"
+        ? `Voice calling ${formatDeskId(cleanId)}…`
         : `Calling ${formatDeskId(cleanId)}…`
     );
+    const hashed = targetPassInput.trim()
+      ? await hashPasscode(targetPassInput.trim())
+      : undefined;
     signalingRef.current?.send({
       type: "connect-request",
       targetDeskId: cleanId,
       fromDeskId: deskId,
       fromAlias: alias,
       fromDeviceType: deviceType,
-      passcode: targetPassInput.trim() || undefined,
+      passcode: hashed,
       mode,
     });
   };
@@ -545,28 +570,30 @@ export default function HomePage() {
     });
   };
 
-  // Host accepts incoming request & captures Screen or Camera
+  // Host accepts incoming request & captures Screen, Camera, or Voice
   const handleAcceptIncoming = async (source: "screen" | "camera") => {
     if (!incomingReq) return;
     const req = incomingReq;
     const isVC = req.mode === "videocall";
+    const isVoice = req.mode === "voicecall";
     setIncomingReq(null);
 
     try {
       const facing = isVC ? "user" : cameraFacing;
       if (isVC) setCameraFacing("user");
-      const stream =
-        source === "screen"
-          ? await captureScreenStream()
-          : await navigator.mediaDevices.getUserMedia({
-              video: { facingMode: facing, frameRate: { ideal: 30 } },
-              audio: true,
-            });
+      const stream = isVoice
+        ? await navigator.mediaDevices.getUserMedia({ video: false, audio: true })
+        : source === "screen"
+        ? await captureScreenStream()
+        : await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: facing, frameRate: { ideal: 30 } },
+            audio: true,
+          });
 
       localStreamRef.current = stream;
       if (isVC) {
         setLocalPreviewStream(stream);
-      } else {
+      } else if (!isVoice && stream.getVideoTracks().length > 0) {
         stream.getVideoTracks()[0].onended = () => {
           handleDisconnect();
         };
@@ -586,7 +613,7 @@ export default function HomePage() {
       });
       setRecents(updated);
 
-      if (!isVC) {
+      if (!isVC && !isVoice) {
         setRemoteStream(stream);
       }
       setActivePeer({
@@ -594,6 +621,7 @@ export default function HomePage() {
         alias: req.fromAlias,
         isHost: true,
         isVideoCall: isVC,
+        isVoiceCall: isVoice,
       });
 
       signalingRef.current?.send({
@@ -1014,6 +1042,16 @@ export default function HomePage() {
                     <Video className="h-4 w-4" />
                     <span>Video Call</span>
                   </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(connectingState)}
+                    onClick={() => handleConnect(undefined, undefined, "voicecall")}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 disabled:opacity-60 px-4 py-3.5 text-sm font-semibold text-white transition cursor-pointer"
+                    title="Start Encrypted HD Voice Call"
+                  >
+                    <Phone className="h-4 w-4 text-emerald-400" />
+                    <span>Voice</span>
+                  </button>
                 </div>
 
                 <input
@@ -1201,6 +1239,7 @@ export default function HomePage() {
           remoteStream={remoteStream}
           localStream={localPreviewStream}
           isVideoCall={Boolean(activePeer.isVideoCall)}
+          isVoiceCall={Boolean(activePeer.isVoiceCall)}
           mirrorSelf={cameraFacing === "user"}
           isSharingLocal={activePeer.isHost}
           canScreenShare={canScreenShare}
@@ -1223,13 +1262,16 @@ export default function HomePage() {
           }}
           onSwitchSource={activePeer.isHost ? handleSwitchSource : undefined}
           onFlipCamera={
-            activePeer.isHost || activePeer.isVideoCall
+            (activePeer.isHost || activePeer.isVideoCall) &&
+            !activePeer.isVoiceCall
               ? handleFlipCamera
               : undefined
           }
           micMuted={micMuted}
           onToggleMic={
-            activePeer.isHost || activePeer.isVideoCall
+            activePeer.isHost ||
+            activePeer.isVideoCall ||
+            activePeer.isVoiceCall
               ? handleToggleMic
               : undefined
           }
