@@ -136,6 +136,7 @@ export type ReliableEvent =
   | { t: "clip"; text: string }
   | { t: "fmeta"; id: string; name: string; size: number; mime: string }
   | { t: "fchunk"; id: string; idx: number; total: number; data: string }
+  | { t: "fend"; id: string }
   | { t: "qual"; preset: QualityPreset; mode: ContentMode }
   | { t: "agent"; active: boolean; platform?: string };
 

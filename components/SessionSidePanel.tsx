@@ -25,6 +25,7 @@ export interface FileItem {
   size: number;
   url?: string;
   progress: number;
+  speedMBps?: number;
   direction: "sent" | "received";
 }
 
@@ -42,7 +43,10 @@ interface SessionSidePanelProps {
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes < 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 export function SessionSidePanel({
@@ -208,7 +212,14 @@ export function SessionSidePanel({
                       {formatBytes(f.size)} ·{" "}
                       {f.direction === "sent" ? "Sent" : "Received"} ·{" "}
                       {f.progress}%
+                      {f.speedMBps && f.speedMBps > 0 ? ` · ${f.speedMBps} MB/s` : ""}
                     </p>
+                    <div className="mt-1.5 h-1 w-full rounded-full bg-zinc-800 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-500 transition-all"
+                        style={{ width: `${f.progress}%` }}
+                      />
+                    </div>
                   </div>
                 </div>
                 {f.url && (

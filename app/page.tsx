@@ -124,12 +124,16 @@ export default function HomePage() {
   const signalingRef = useRef<SignalingClient | null>(null);
   const rtcRef = useRef<AnyCraftPeer | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
-  const incomingFileChunks = useRef<
-    Map<
-      string,
-      { name: string; size: number; mime: string; total: number; parts: string[] }
-    >
-  >(new Map());
+  const activeBinaryFileRef = useRef<{
+    id: string;
+    name: string;
+    size: number;
+    mime: string;
+    receivedBytes: number;
+    startTime: number;
+    lastUiUpdate: number;
+    chunks: ArrayBuffer[];
+  } | null>(null);
 
   const cleanupSession = useCallback(() => {
     rtcRef.current?.close();
@@ -269,58 +273,80 @@ export default function HomePage() {
           rtcRef.current?.applyQualityToSenders(ev.preset, ev.mode);
           break;
         case "fmeta":
-          incomingFileChunks.current.set(ev.id, {
+          activeBinaryFileRef.current = {
+            id: ev.id,
             name: ev.name,
             size: ev.size,
             mime: ev.mime,
-            total: 0,
-            parts: [],
-          });
+            receivedBytes: 0,
+            startTime: performance.now(),
+            lastUiUpdate: 0,
+            chunks: [],
+          };
           setFiles((prev) => [
             {
               id: ev.id,
               name: ev.name,
               size: ev.size,
               progress: 0,
+              speedMBps: 0,
               direction: "received",
             },
             ...prev,
           ]);
           setUnreadCount((c) => c + 1);
           break;
-        case "fchunk": {
-          const entry = incomingFileChunks.current.get(ev.id);
-          if (!entry) return;
-          entry.parts[ev.idx] = ev.data;
-          entry.total = ev.total;
-          const receivedCount = entry.parts.filter(Boolean).length;
-          const pct = Math.round((receivedCount / ev.total) * 100);
-          if (receivedCount === ev.total) {
-            const byteArrays = entry.parts.map((b64) => {
-              const bin = atob(b64);
-              const arr = new Uint8Array(bin.length);
-              for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-              return arr;
-            });
-            const blob = new Blob(byteArrays, { type: entry.mime });
-            const url = URL.createObjectURL(blob);
-            setFiles((prev) =>
-              prev.map((f) =>
-                f.id === ev.id ? { ...f, progress: 100, url } : f
-              )
-            );
-            incomingFileChunks.current.delete(ev.id);
-          } else {
-            setFiles((prev) =>
-              prev.map((f) => (f.id === ev.id ? { ...f, progress: pct } : f))
-            );
-          }
+        case "fend": {
+          const entry = activeBinaryFileRef.current;
+          if (!entry || entry.id !== ev.id) return;
+          const blob = new Blob(entry.chunks, { type: entry.mime });
+          const url = URL.createObjectURL(blob);
+          const elapsed = Math.max(
+            0.05,
+            (performance.now() - entry.startTime) / 1000
+          );
+          const mbps = Number(
+            (entry.receivedBytes / (1024 * 1024) / elapsed).toFixed(1)
+          );
+          setFiles((prev) =>
+            prev.map((f) =>
+              f.id === ev.id
+                ? { ...f, progress: 100, speedMBps: mbps, url }
+                : f
+            )
+          );
+          activeBinaryFileRef.current = null;
           break;
         }
       }
     },
     []
   );
+
+  const handleBinaryChunk = useCallback((buf: ArrayBuffer) => {
+    const entry = activeBinaryFileRef.current;
+    if (!entry) return;
+    entry.chunks.push(buf);
+    entry.receivedBytes += buf.byteLength;
+    const now = performance.now();
+    if (now - entry.lastUiUpdate > 150 || entry.receivedBytes >= entry.size) {
+      entry.lastUiUpdate = now;
+      const pct = Math.min(
+        99,
+        Math.round((entry.receivedBytes / Math.max(1, entry.size)) * 100)
+      );
+      const elapsed = Math.max(0.05, (now - entry.startTime) / 1000);
+      const mbps = Number(
+        (entry.receivedBytes / (1024 * 1024) / elapsed).toFixed(1)
+      );
+      const fileId = entry.id;
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === fileId ? { ...f, progress: pct, speedMBps: mbps } : f
+        )
+      );
+    }
+  }, []);
 
   // Create WebRTC peer helper
   const createPeer = useCallback(
@@ -340,6 +366,7 @@ export default function HomePage() {
         },
         onControlEvent: handleControlEvent,
         onReliableEvent: (ev) => handleReliableEvent(ev, remoteName),
+        onBinaryChunk: handleBinaryChunk,
         onConnectionState: (state) => {
           if (state === "failed" || state === "closed") {
             cleanupSession();
@@ -349,7 +376,7 @@ export default function HomePage() {
       rtcRef.current = peer;
       return peer;
     },
-    [cleanupSession, deskId, handleControlEvent, handleReliableEvent]
+    [cleanupSession, deskId, handleBinaryChunk, handleControlEvent, handleReliableEvent]
   );
 
   // Signaling message router
@@ -665,7 +692,7 @@ export default function HomePage() {
   };
 
   return (
-    <main className="min-h-dvh flex flex-col bg-[#09090b] bg-[radial-gradient(ellipse_at_top,_rgba(239,68,68,0.10),transparent_55%)]">
+    <main className="min-h-screen flex flex-col bg-[#09090b] bg-[radial-gradient(ellipse_at_top,_rgba(239,68,68,0.10),transparent_55%)]">
       {/* Top Navbar */}
       <nav className="sticky top-0 z-20 border-b border-zinc-800/80 bg-[#09090b]/85 backdrop-blur-xl px-4 sm:px-8 py-3.5 flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -1245,9 +1272,11 @@ export default function HomePage() {
             },
             ...prev,
           ]);
-          await rtcRef.current?.sendFile(file, (pct) => {
+          await rtcRef.current?.sendFile(file, (pct, mbps) => {
             setFiles((prev) =>
-              prev.map((f) => (f.id === id ? { ...f, progress: pct } : f))
+              prev.map((f) =>
+                f.id === id ? { ...f, progress: pct, speedMBps: mbps } : f
+              )
             );
           });
         }}

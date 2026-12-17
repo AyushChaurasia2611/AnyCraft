@@ -35,6 +35,7 @@ export interface PeerCallbacks {
   onRemoteStream: (stream: MediaStream) => void;
   onControlEvent: (ev: ControlEvent) => void;
   onReliableEvent: (ev: ReliableEvent) => void;
+  onBinaryChunk?: (chunk: ArrayBuffer) => void;
   onConnectionState: (state: RTCPeerConnectionState) => void;
 }
 
@@ -110,7 +111,12 @@ export class AnyCraftPeer {
 
   private setupReliableChannel(ch: RTCDataChannel) {
     this.reliableChannel = ch;
+    ch.binaryType = "arraybuffer";
     ch.onmessage = (e) => {
+      if (e.data instanceof ArrayBuffer) {
+        this.callbacks.onBinaryChunk?.(e.data);
+        return;
+      }
       try {
         const ev = JSON.parse(e.data as string) as ReliableEvent;
         this.callbacks.onReliableEvent(ev);
@@ -136,16 +142,17 @@ export class AnyCraftPeer {
 
   async sendFile(
     file: File,
-    onProgress?: (pct: number) => void
+    onProgress?: (pct: number, mbps: number) => void
   ): Promise<void> {
     if (!this.reliableChannel || this.reliableChannel.readyState !== "open") {
       throw new Error("Data channel is not open");
     }
+    const ch = this.reliableChannel;
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const chunkSize = 48 * 1024; // 48KB raw -> ~64KB base64, safe for all WebRTC SCTP limits
-    const buffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    const total = Math.max(1, Math.ceil(bytes.length / chunkSize));
+    // 256KB binary chunks (no base64 bloat, streams directly from disk via file.slice)
+    const chunkSize = 256 * 1024;
+    const highWaterMark = 4 * 1024 * 1024; // 4MB pipeline buffer for max Wi-Fi/LAN throughput
+    ch.bufferedAmountLowThreshold = 1024 * 1024;
 
     this.sendReliable({
       t: "fmeta",
@@ -155,24 +162,53 @@ export class AnyCraftPeer {
       mime: file.type || "application/octet-stream",
     });
 
-    for (let idx = 0; idx < total; idx++) {
-      const slice = bytes.subarray(idx * chunkSize, (idx + 1) * chunkSize);
-      let binary = "";
-      for (let i = 0; i < slice.length; i++) {
-        binary += String.fromCharCode(slice[i]);
-      }
-      const data = btoa(binary);
+    const waitBufferDrain = () =>
+      new Promise<void>((resolve) => {
+        if (ch.bufferedAmount <= ch.bufferedAmountLowThreshold) {
+          resolve();
+          return;
+        }
+        const onLow = () => {
+          ch.removeEventListener("bufferedamountlow", onLow);
+          resolve();
+        };
+        ch.addEventListener("bufferedamountlow", onLow);
+        // Fallback safety poll in case browser doesn't fire bufferedamountlow
+        setTimeout(() => {
+          ch.removeEventListener("bufferedamountlow", onLow);
+          resolve();
+        }, 40);
+      });
 
-      // Backpressure guard
-      while (
-        this.reliableChannel &&
-        this.reliableChannel.bufferedAmount > 512 * 1024
-      ) {
-        await new Promise((r) => setTimeout(r, 15));
-      }
+    const startTime = performance.now();
+    let offset = 0;
+    let lastReport = 0;
 
-      this.sendReliable({ t: "fchunk", id, idx, total, data });
-      onProgress?.(Math.round(((idx + 1) / total) * 100));
+    while (offset < file.size) {
+      if (ch.readyState !== "open") {
+        throw new Error("Connection closed during file transfer");
+      }
+      if (ch.bufferedAmount > highWaterMark) {
+        await waitBufferDrain();
+      }
+      const slice = file.slice(offset, offset + chunkSize);
+      const buf = await slice.arrayBuffer();
+      ch.send(buf);
+      offset += buf.byteLength;
+
+      const now = performance.now();
+      if (now - lastReport > 120 || offset >= file.size) {
+        lastReport = now;
+        const pct = Math.min(100, Math.round((offset / Math.max(1, file.size)) * 100));
+        const elapsedSec = Math.max(0.05, (now - startTime) / 1000);
+        const mbPerSec = Number((offset / (1024 * 1024) / elapsedSec).toFixed(1));
+        onProgress?.(pct, mbPerSec);
+      }
+    }
+
+    this.sendReliable({ t: "fend", id });
+    if (file.size === 0) {
+      onProgress?.(100, 0);
     }
   }
 

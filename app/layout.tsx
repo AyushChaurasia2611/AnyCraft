@@ -32,7 +32,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark">
-      <body className="min-h-dvh bg-[#09090b] text-zinc-100 font-sans antialiased selection:bg-red-500/30 selection:text-red-200">
+      <body className="min-h-screen bg-[#09090b] text-zinc-100 font-sans antialiased selection:bg-red-500/30 selection:text-red-200">
         {children}
       </body>
     </html>
