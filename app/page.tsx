@@ -103,6 +103,7 @@ export default function HomePage() {
     "environment"
   );
   const [micMuted, setMicMuted] = useState(false);
+  const [speakerMuted, setSpeakerMuted] = useState(false);
   const [stats, setStats] = useState<TelemetryStats>({
     rttMs: 0,
     fps: 0,
@@ -673,6 +674,7 @@ export default function HomePage() {
     source: "screen" | "camera",
     facingOverride?: "environment" | "user"
   ) => {
+    if (!activePeer || !rtcRef.current) return;
     try {
       const facing = facingOverride ?? cameraFacing;
       const newStream =
@@ -683,16 +685,44 @@ export default function HomePage() {
               audio: false,
             });
       const newTrack = newStream.getVideoTracks()[0];
-      await rtcRef.current?.replaceVideoTrack(newTrack, quality, contentMode);
+      const needsRenegotiate = await rtcRef.current.replaceVideoTrack(
+        newTrack,
+        quality,
+        contentMode
+      );
       localStreamRef.current?.getVideoTracks().forEach((t) => t.stop());
-      if (activePeer?.isVideoCall && localStreamRef.current) {
-        const audioTracks = localStreamRef.current.getAudioTracks();
-        const combined = new MediaStream([newTrack, ...audioTracks]);
-        localStreamRef.current = combined;
+
+      const audioTracks = localStreamRef.current?.getAudioTracks() || [];
+      const combined = new MediaStream([newTrack, ...audioTracks]);
+      localStreamRef.current = combined;
+
+      if (activePeer.isVoiceCall) {
+        // Upgrade live Voice Call -> 2-way Video Call or Screen Share
+        setActivePeer((prev) =>
+          prev
+            ? {
+                ...prev,
+                isVoiceCall: false,
+                isVideoCall: source === "camera",
+              }
+            : prev
+        );
+      }
+
+      if (activePeer.isVideoCall || activePeer.isVoiceCall || !activePeer.isHost) {
         setLocalPreviewStream(combined);
       } else {
-        localStreamRef.current = newStream;
-        setRemoteStream(newStream);
+        setRemoteStream(combined);
+      }
+
+      if (needsRenegotiate) {
+        const offer = await rtcRef.current.createOffer();
+        signalingRef.current?.send({
+          type: "rtc-offer",
+          targetDeskId: activePeer.deskId,
+          fromDeskId: deskId,
+          sdp: offer,
+        });
       }
     } catch {
       // Cancelled
@@ -705,10 +735,42 @@ export default function HomePage() {
     await handleSwitchSource("camera", nextFacing);
   };
 
-  const handleToggleMic = () => {
+  const handleToggleMic = async () => {
+    if (!activePeer || !rtcRef.current) return;
+    const existingAudio = localStreamRef.current?.getAudioTracks() || [];
+    if (existingAudio.length === 0) {
+      // Acquire mic mid-session (e.g. turning on voice during Screen Share)
+      try {
+        const micStream = await navigator.mediaDevices.getUserMedia({
+          video: false,
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        const audioTrack = micStream.getAudioTracks()[0];
+        const needsRenegotiate = await rtcRef.current.ensureAudioTrack(audioTrack);
+        const videoTracks = localStreamRef.current?.getVideoTracks() || [];
+        localStreamRef.current = new MediaStream([...videoTracks, audioTrack]);
+        setMicMuted(false);
+        if (needsRenegotiate) {
+          const offer = await rtcRef.current.createOffer();
+          signalingRef.current?.send({
+            type: "rtc-offer",
+            targetDeskId: activePeer.deskId,
+            fromDeskId: deskId,
+            sdp: offer,
+          });
+        }
+      } catch {
+        setErrorBanner("Microphone permission denied.");
+      }
+      return;
+    }
     const next = !micMuted;
     setMicMuted(next);
-    localStreamRef.current?.getAudioTracks().forEach((t) => {
+    existingAudio.forEach((t) => {
       t.enabled = !next;
     });
   };
@@ -1260,21 +1322,12 @@ export default function HomePage() {
             setSideOpen((v) => !v);
             setUnreadCount(0);
           }}
-          onSwitchSource={activePeer.isHost ? handleSwitchSource : undefined}
-          onFlipCamera={
-            (activePeer.isHost || activePeer.isVideoCall) &&
-            !activePeer.isVoiceCall
-              ? handleFlipCamera
-              : undefined
-          }
+          onSwitchSource={handleSwitchSource}
+          onFlipCamera={!activePeer.isVoiceCall ? handleFlipCamera : undefined}
           micMuted={micMuted}
-          onToggleMic={
-            activePeer.isHost ||
-            activePeer.isVideoCall ||
-            activePeer.isVoiceCall
-              ? handleToggleMic
-              : undefined
-          }
+          onToggleMic={handleToggleMic}
+          speakerMuted={speakerMuted}
+          onToggleSpeaker={() => setSpeakerMuted((v) => !v)}
           onDisconnect={handleDisconnect}
         />
       )}

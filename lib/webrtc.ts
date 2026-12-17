@@ -149,8 +149,12 @@ export class AnyCraftPeer {
     }
     const ch = this.reliableChannel;
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    // 256KB binary chunks (no base64 bloat, streams directly from disk via file.slice)
-    const chunkSize = 256 * 1024;
+    // Adapt chunk size to peer SCTP limit (256KB on PC/Android, ~56KB on older iOS Safari)
+    const sctpMax = this.pc.sctp?.maxMessageSize || 65536;
+    const chunkSize =
+      sctpMax >= 262144
+        ? 256 * 1024
+        : Math.max(16 * 1024, Math.min(64 * 1024, Math.floor(sctpMax * 0.85)));
     const highWaterMark = 4 * 1024 * 1024; // 4MB pipeline buffer for max Wi-Fi/LAN throughput
     ch.bufferedAmountLowThreshold = 1024 * 1024;
 
@@ -232,7 +236,7 @@ export class AnyCraftPeer {
     newTrack: MediaStreamTrack,
     preset: QualityPreset = "ultra",
     mode: ContentMode = "detail"
-  ) {
+  ): Promise<boolean> {
     if ("contentHint" in newTrack) {
       newTrack.contentHint = mode;
     }
@@ -242,7 +246,24 @@ export class AnyCraftPeer {
     if (sender) {
       await sender.replaceTrack(newTrack);
       await this.applyVideoQuality(sender, preset);
+      return false; // No renegotiation needed
     }
+    // No existing video sender (e.g. upgrading from Voice Call) -> addTrack & renegotiate
+    const newSender = this.pc.addTrack(newTrack, new MediaStream([newTrack]));
+    await this.applyVideoQuality(newSender, preset);
+    return true;
+  }
+
+  async ensureAudioTrack(audioTrack: MediaStreamTrack): Promise<boolean> {
+    const sender = this.pc
+      .getSenders()
+      .find((s) => s.track && s.track.kind === "audio");
+    if (sender) {
+      await sender.replaceTrack(audioTrack);
+      return false;
+    }
+    this.pc.addTrack(audioTrack, new MediaStream([audioTrack]));
+    return true;
   }
 
   async applyQualityToSenders(preset: QualityPreset, mode: ContentMode) {

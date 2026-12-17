@@ -19,6 +19,7 @@ import {
   MicOff,
   Phone,
   Volume2,
+  VolumeX,
   Lock,
 } from "lucide-react";
 import type {
@@ -52,6 +53,8 @@ interface RemoteViewerProps {
   onFlipCamera?: () => void;
   micMuted?: boolean;
   onToggleMic?: () => void;
+  speakerMuted?: boolean;
+  onToggleSpeaker?: () => void;
   onDisconnect: () => void;
 }
 
@@ -78,6 +81,8 @@ export function RemoteViewer({
   onFlipCamera,
   micMuted = false,
   onToggleMic,
+  speakerMuted = false,
+  onToggleSpeaker,
   onDisconnect,
 }: RemoteViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -123,13 +128,14 @@ export function RemoteViewer({
     if ("playoutDelayHint" in vid) {
       (vid as HTMLVideoElement & { playoutDelayHint: number }).playoutDelayHint = 0;
     }
+    vid.muted = speakerMuted || (isSharingLocal && !isVideoCall && !isVoiceCall);
     vid.play().catch(() => {
       // iPad / iOS Safari blocks unmuted autoplay; start muted and show Tap for Audio
       vid.muted = true;
       setAudioBlocked(true);
       vid.play().catch(() => {});
     });
-  }, [remoteStream]);
+  }, [remoteStream, speakerMuted, isSharingLocal, isVideoCall, isVoiceCall]);
 
   useEffect(() => {
     const pip = pipVideoRef.current;
@@ -379,7 +385,7 @@ export function RemoteViewer({
 
         {/* Action Buttons */}
         <div className="flex items-center gap-1.5">
-          {isSharingLocal && !isVideoCall && onSwitchSource && (
+          {onSwitchSource && (
             <>
               {canScreenShare && (
                 <button
@@ -394,7 +400,7 @@ export function RemoteViewer({
               <button
                 onClick={() => onSwitchSource("camera")}
                 className="inline-flex items-center gap-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1.5 text-zinc-200 transition cursor-pointer"
-                title="Switch to Camera"
+                title="Switch to Camera / Video Call"
               >
                 <Video className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Cam</span>
@@ -402,37 +408,52 @@ export function RemoteViewer({
             </>
           )}
 
-          {(isSharingLocal || isVideoCall || isVoiceCall) && (
-            <>
-              {onFlipCamera && !isVoiceCall && (
-                <button
-                  onClick={onFlipCamera}
-                  className="inline-flex items-center gap-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1.5 text-zinc-200 transition cursor-pointer"
-                  title="Flip Front / Back Camera"
-                >
-                  <SwitchCamera className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Flip</span>
-                </button>
-              )}
-              {onToggleMic && (
-                <button
-                  onClick={onToggleMic}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition cursor-pointer ${
-                    micMuted
-                      ? "bg-red-500/20 text-red-400"
-                      : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
-                  }`}
-                  title={micMuted ? "Unmute Mic" : "Mute Mic"}
-                >
-                  {micMuted ? (
-                    <MicOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Mic className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              )}
-            </>
-          )}
+          <>
+            {onFlipCamera && !isVoiceCall && (
+              <button
+                onClick={onFlipCamera}
+                className="inline-flex items-center gap-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1.5 text-zinc-200 transition cursor-pointer"
+                title="Flip Front / Back Camera"
+              >
+                <SwitchCamera className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Flip</span>
+              </button>
+            )}
+            {onToggleMic && (
+              <button
+                onClick={onToggleMic}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition cursor-pointer ${
+                  micMuted
+                    ? "bg-red-500/20 text-red-400"
+                    : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                }`}
+                title={micMuted ? "Unmute Mic (Input Voice)" : "Mute Mic"}
+              >
+                {micMuted ? (
+                  <MicOff className="h-3.5 w-3.5" />
+                ) : (
+                  <Mic className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
+            {onToggleSpeaker && (
+              <button
+                onClick={onToggleSpeaker}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition cursor-pointer ${
+                  speakerMuted
+                    ? "bg-red-500/20 text-red-400"
+                    : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                }`}
+                title={speakerMuted ? "Unmute Speaker (Output Voice)" : "Mute Speaker"}
+              >
+                {speakerMuted ? (
+                  <VolumeX className="h-3.5 w-3.5" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
+          </>
 
           {!isSharingLocal && (
             <>
