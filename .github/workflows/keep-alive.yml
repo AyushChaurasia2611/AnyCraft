@@ -2,16 +2,16 @@ name: Keep Render Alive
 
 on:
   schedule:
-    # Ping every 12 minutes to prevent Render free-tier 15-minute idle spin-down
+    # Ping every 12 minutes to reduce Render free-tier idle spin-downs
     - cron: "*/12 * * * *"
   workflow_dispatch:
 
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
       - name: Ping AnyCraft health endpoint
         run: |
-          curl -fsS --retry 2 --max-time 25 https://anycraft.onrender.com/health
-          echo ""
+          code=$(curl -sS -o /dev/null -w "%{http_code}" --retry 4 --retry-delay 10 --retry-all-errors --max-time 60 https://anycraft.onrender.com/health || echo "000")
+          echo "Health check HTTP status: $code"
